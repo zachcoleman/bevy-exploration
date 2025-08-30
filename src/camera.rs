@@ -1,6 +1,7 @@
 use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 use bevy_mod_picking::PickingCameraBundle;
+use bevy_picking;
 
 /// camera plugin (used to navigate a map)
 pub struct CameraPlayerPlugin;

@@ -92,7 +92,7 @@ pub fn spawn_default_towers(
 ) {
     for (_ux, cell) in cell_query.iter().enumerate() {
         if cell.translation.x.abs() < 3. && cell.translation.z.abs() < 3. {
-            let color = Color::rgba(0., 0.7, 0.7, 255.);
+            let color = Color::linear_rgba(0., 0.7, 0.7, 1.);
             let location = cell.translation;
             commands.spawn((
                 PbrBundle {
@@ -149,7 +149,7 @@ pub fn tower_shoot(
                 let mut orb = commands.spawn((
                     PbrBundle {
                         mesh: meshes.add(Mesh::from(shape::Cube { size: 0.1 })),
-                        material: materials.add(Color::rgb(0.8, 0.1, 0.1).into()),
+                        material: materials.add(Color::linear_rgba(0.8, 0.1, 0.1, 1.).into()),
                         transform: Transform::from_translation(start_pt)
                             .looking_at(target_pt, Vec3::Y),
                         ..Default::default()

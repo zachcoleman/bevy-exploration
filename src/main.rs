@@ -34,8 +34,8 @@ fn main() {
         })
 
         // startup systems
-        .add_startup_system(assets::asset_loading.in_base_set(StartupSet::PreStartup))
-        .add_startup_system(quad_tree::add_quad_tree.in_base_set(StartupSet::PreStartup))
+        .add_startup_system(assets::asset_loading.in_set(StartupSet::PreStartup))
+        .add_startup_system(quad_tree::add_quad_tree.in_set(StartupSet::PreStartup))
         .add_startup_systems(
             (
                 map::spawn_basic_scene,
