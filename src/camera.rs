@@ -1,7 +1,5 @@
 use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
-use bevy_mod_picking::PickingCameraBundle;
-use bevy_picking;
 
 /// camera plugin (used to navigate a map)
 pub struct CameraPlayerPlugin;
@@ -13,10 +11,8 @@ impl Plugin for CameraPlayerPlugin {
                 y_bounds: (3.0, 30.0),
                 starting_pos: Vec3::new(5., 5., 5.),
             })
-            .add_startup_system(spawn_camera)
-            .add_startup_system(spawn_cursor)
-            .add_system(key_moves)
-            .add_system(scroll_wheel_zoom);
+            .add_systems(Startup, (spawn_camera, spawn_cursor))
+            .add_systems(Update, (key_moves, scroll_wheel_zoom));
     }
 }
 
@@ -55,14 +51,10 @@ pub struct CameraCursor;
 /// spawn camera by default starts w/ set distance and looking at 45 degrees to ground
 pub fn spawn_camera(settings: Res<CameraSettings>, mut commands: Commands) {
     commands.spawn((
-        Camera3dBundle {
-            transform: Transform::from_translation(settings.starting_pos)
-                .looking_at(Vec3::ZERO, Vec3::Y),
-            ..Default::default()
-        },
+        Camera3d::default(),
+        Transform::from_translation(settings.starting_pos).looking_at(Vec3::ZERO, Vec3::Y),
         CameraPlayer,
         CameraLookAt::default(),
-        PickingCameraBundle::default(),
     ));
 }
 
@@ -72,34 +64,30 @@ pub fn spawn_cursor(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     commands.spawn((
-        PbrBundle {
-            mesh: meshes.add(Mesh::from(
-                shape::UVSphere {
-                    radius: 0.1,
-                    ..Default::default()
-                }
-            )),
-            material: materials.add(StandardMaterial{
-                base_color: Color::rgba(1., 1., 1., 0.05),
-                ..Default::default()
-            }),
-            transform: Transform::from_translation(Vec3::new(0., 0.25, 0.)),
+        Mesh3d(meshes.add(Sphere::new(0.1))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgba(1., 1., 1., 0.05),
             ..Default::default()
-        },
+        })),
+        Transform::from_translation(Vec3::new(0., 0.25, 0.)),
         CameraCursor,
     ));
 }
 
 /// move the camera based on input (WASD+QE+space+lshift+scroll)
 fn key_moves(
-    keys: Res<Input<KeyCode>>,
+    keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
     settings: Res<CameraSettings>,
     mut camera_transform: Query<(&mut Transform, &mut CameraLookAt), With<CameraPlayer>>,
     mut cursor_transform: Query<&mut Transform, (With<CameraCursor>, Without<CameraPlayer>)>,
 ) {
-    let (mut camera_transform, mut look_at) = camera_transform.single_mut();
-    let mut cursor_transform = cursor_transform.single_mut();
+    let Ok((mut camera_transform, mut look_at)) = camera_transform.single_mut() else {
+        return;
+    };
+    let Ok(mut cursor_transform) = cursor_transform.single_mut() else {
+        return;
+    };
 
     let mut cam_delta = Vec3::ZERO;
     let mut look_delta = Vec3::ZERO;
@@ -112,42 +100,42 @@ fn key_moves(
 
     for key in keys.get_pressed() {
         match key {
-            KeyCode::W => {
-                cam_delta = forward * settings.speed * time.delta_seconds();
+            KeyCode::KeyW => {
+                cam_delta = forward * settings.speed * time.delta_secs();
                 look_delta = cam_delta;
             }
-            KeyCode::S => {
-                cam_delta = -forward * settings.speed * time.delta_seconds();
+            KeyCode::KeyS => {
+                cam_delta = -forward * settings.speed * time.delta_secs();
                 look_delta = cam_delta;
             }
-            KeyCode::A => {
-                cam_delta = -right * settings.speed * time.delta_seconds();
+            KeyCode::KeyA => {
+                cam_delta = -right * settings.speed * time.delta_secs();
                 look_delta = cam_delta;
             }
-            KeyCode::D => {
-                cam_delta = right * settings.speed * time.delta_seconds();
+            KeyCode::KeyD => {
+                cam_delta = right * settings.speed * time.delta_secs();
                 look_delta = cam_delta;
             }
             KeyCode::Space => {
-                cam_delta = Vec3::Y * settings.speed * time.delta_seconds();
+                cam_delta = Vec3::Y * settings.speed * time.delta_secs();
                 look_delta =
-                    forward.normalize() * settings.speed * time.delta_seconds() * vertical_ratio;
+                    forward.normalize() * settings.speed * time.delta_secs() * vertical_ratio;
             }
-            KeyCode::LShift => {
-                cam_delta = -Vec3::Y * settings.speed * time.delta_seconds();
+            KeyCode::ShiftLeft => {
+                cam_delta = -Vec3::Y * settings.speed * time.delta_secs();
                 look_delta =
-                    -forward.normalize() * settings.speed * time.delta_seconds() * vertical_ratio;
+                    -forward.normalize() * settings.speed * time.delta_secs() * vertical_ratio;
             }
-            KeyCode::Q => {
+            KeyCode::KeyQ => {
                 camera_transform.rotate_around(
                     look_at.target,
-                    Quat::from_rotation_y(-0.1 * settings.speed * time.delta_seconds()),
+                    Quat::from_rotation_y(-0.1 * settings.speed * time.delta_secs()),
                 );
             }
-            KeyCode::E => {
+            KeyCode::KeyE => {
                 camera_transform.rotate_around(
                     look_at.target,
-                    Quat::from_rotation_y(0.1 * settings.speed * time.delta_seconds()),
+                    Quat::from_rotation_y(0.1 * settings.speed * time.delta_secs()),
                 );
             }
             _ => {}
@@ -167,20 +155,22 @@ fn key_moves(
 }
 
 fn scroll_wheel_zoom(
-    mut scroll: EventReader<MouseWheel>,
+    mut scroll: MessageReader<MouseWheel>,
     time: Res<Time>,
     settings: Res<CameraSettings>,
     mut query_transform: Query<&mut Transform, With<CameraPlayer>>,
 ) {
     let mut cam_delta = Vec3::ZERO;
-    let mut transform = query_transform.single_mut();
-    for ev in scroll.iter() {
+    let Ok(mut transform) = query_transform.single_mut() else {
+        return;
+    };
+    for ev in scroll.read() {
         match ev.unit {
             bevy::input::mouse::MouseScrollUnit::Line => {
-                cam_delta = transform.local_z() * settings.speed * 5. * time.delta_seconds() * ev.y;
+                cam_delta = transform.local_z() * settings.speed * 5. * time.delta_secs() * ev.y;
             }
             bevy::input::mouse::MouseScrollUnit::Pixel => {
-                cam_delta = transform.local_z() * settings.speed * time.delta_seconds() * ev.y;
+                cam_delta = transform.local_z() * settings.speed * time.delta_secs() * ev.y;
             }
         }
     }

@@ -1,169 +1,188 @@
+//! The ring of towers, the per-tick AI that runs the candidate's strategy, and
+//! the turn-speed-limited aiming + firing it drives. Pure logic — visuals are
+//! attached separately (see `visuals.rs`), so this runs headless too.
+
+use crate::config::{GameConfig, GameStatus, Score, TOWER_COUNT};
+use crate::enemy::Enemy;
+use crate::hex::snap_to_hex;
+use crate::projectile::Projectile;
+use crate::targeting::{
+    EnemyId, EnemyView, ProjectileView, TargetingStrategy, TowerAction, TowerView, WorldView,
+};
 use bevy::prelude::*;
-use bevy_mod_picking::{PickableBundle, Selection};
+use std::f32::consts::TAU;
 
-use crate::assets;
-use crate::enemy;
-use crate::orb;
-use crate::grid;
+/// A tower: fixed base position, live aim direction and fire cooldown.
+#[derive(Component)]
+pub struct Tower {
+    pub index: usize,
+    pub aim_dir: Vec3,
+    pub cooldown: f32,
+}
 
-pub struct TowerPlugin;
-impl Plugin for TowerPlugin {
-    fn build(&self, app: &mut App) {
-        app.register_type::<Tower>()
-            .register_type::<Shooting>()
-            .register_type::<Range>()
-            .register_type::<Damage>()
-            .add_system(spawn_tower)
-            .add_system(tower_shoot);
+/// The active target-selection algorithm. Swap the boxed value to run a
+/// different (e.g. candidate) strategy.
+#[derive(Resource)]
+pub struct StrategyRes(pub Box<dyn TargetingStrategy>);
+
+/// Spawn the six towers on a regular hexagon around the goal (logic only).
+pub fn spawn_tower_ring(mut commands: Commands, config: Res<GameConfig>) {
+    for i in 0..TOWER_COUNT {
+        let angle = (i as f32 / TOWER_COUNT as f32) * TAU;
+        // Ideal ring position, snapped onto the nearest hex center so towers sit
+        // squarely on tiles.
+        let base = snap_to_hex(Vec3::new(
+            angle.cos() * config.tower_ring_radius,
+            0.0,
+            angle.sin() * config.tower_ring_radius,
+        ));
+        // Start each tower aiming outward, toward the incoming field.
+        let aim_dir = Vec3::new(base.x, 0.0, base.z).normalize_or_zero();
+        commands.spawn((
+            Transform::from_translation(base),
+            Tower {
+                index: i,
+                aim_dir,
+                cooldown: 0.0,
+            },
+            Name::new(format!("Tower {i}")),
+        ));
     }
 }
 
-#[derive(Clone, Component, Default, Reflect)]
-#[reflect(Component)]
-pub struct Tower;
-
-#[derive(Clone, Component, Default, Reflect)]
-#[reflect(Component)]
-pub struct Shooting {
-    pub timer: Timer,
-}
-
-#[derive(Clone, Component, Default, Reflect)]
-#[reflect(Component)]
-pub struct Range {
-    pub range: f32,
-}
-
-#[derive(Clone, Component, Default, Reflect)]
-#[reflect(Component)]
-pub struct Damage {
-    pub hp: usize,
-}
-
-pub fn spawn_tower(
-    keys: Res<Input<KeyCode>>,
-    mut commands: Commands,
-    assets: Res<assets::GameAssets>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    selected: Query<(&Transform, &Selection)>,
-) {
-    for key in keys.get_just_pressed() {
-        match key {
-            KeyCode::T => {
-                let color = Color::rgba(0., 0.7, 0.7, 255.);
-                let location = selected
-                    .iter()
-                    .filter(|t| t.1.selected())
-                    .map(|t| t.0.translation)
-                    .next();
-                match location{
-                    Some(location) => {
-                        commands.spawn((
-                            PbrBundle {
-                                mesh: assets.tower_mesh.clone(),
-                                material: materials.add(color.into()),
-                                transform: Transform::from_translation(location + Vec3::new(0., 0.1, 0.)),
-                                ..Default::default()
-                            },
-                            Tower,
-                            Name::new("Tower"),
-                            Shooting {
-                                timer: Timer::from_seconds(1.0, TimerMode::Repeating),
-                            },
-                            Range { range: 15.0 },
-                            Damage { hp: 5 },
-                            PickableBundle::default(),
-                        ));
-                    }
-                    None => { continue; }
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-
-pub fn spawn_default_towers(
-    mut commands: Commands,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    assets: Res<assets::GameAssets>,
-    cell_query: Query<&Transform, With<grid::Cell>>,
-) {
-    for (_ux, cell) in cell_query.iter().enumerate() {
-        if cell.translation.x.abs() < 3. && cell.translation.z.abs() < 3. {
-            let color = Color::linear_rgba(0., 0.7, 0.7, 1.);
-            let location = cell.translation;
-            commands.spawn((
-                PbrBundle {
-                    mesh: assets.tower_mesh.clone(),
-                    material: materials.add(color.into()),
-                    transform: Transform::from_translation(location + Vec3::new(0., 0.1, 0.)),
-                    ..Default::default()
-                },
-                Tower,
-                Shooting {
-                    timer: Timer::from_seconds(1.0, TimerMode::Repeating),
-                },
-                Damage { hp: 5 },
-                Range { range: 15.0 },
-                PickableBundle::default(),
-                Name::new("Tower"),
-            ));
-        }
-    }
-}
-
-
-pub fn tower_shoot(
-    mut commands: Commands,
+/// Gather the world view, ask the strategy for one action per tower, and apply
+/// them: rotate aim (capped by turn rate) or fire a projectile.
+pub fn tower_ai(
     time: Res<Time>,
-    mut tower_query: Query<(&mut Shooting, &Transform, &Range, Option<&Damage>), With<Tower>>,
-    mut enemy_query: Query<&Transform, With<enemy::Enemy>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    status: Res<GameStatus>,
+    config: Res<GameConfig>,
+    mut strategy: ResMut<StrategyRes>,
+    mut score: ResMut<Score>,
+    mut commands: Commands,
+    mut towers: Query<(Entity, &mut Tower, &Transform)>,
+    enemies: Query<(&Enemy, &Transform)>,
+    projectiles: Query<(&Projectile, &Transform)>,
 ) {
-    for (mut shooting, transform, range, damage) in tower_query.iter_mut() {
-        shooting.timer.tick(time.delta());
-        if shooting.timer.finished() {
-            // find the closest enemy
-            let mut target: Option<&Transform> = None;
-            for enemy_transform in enemy_query.iter_mut() {
-                let distance = (enemy_transform.translation - transform.translation).length();
-                if distance < range.range {
-                    match target {
-                        Some(targ) => {
-                            if distance < (targ.translation - transform.translation).length() {
-                                target = Some(enemy_transform);
-                            }
-                        }
-                        None => {
-                            target = Some(enemy_transform);
-                        }
-                    }
+    if *status != GameStatus::Playing {
+        return;
+    }
+    let dt = time.delta_secs();
+    let fire_offset = Vec3::Y * config.tower_fire_height;
+
+    let enemy_views: Vec<EnemyView> = enemies
+        .iter()
+        .map(|(enemy, t)| EnemyView {
+            id: EnemyId(enemy.id),
+            position: t.translation,
+            velocity: enemy.velocity,
+            top_y: t.translation.y + config.enemy_half,
+            bottom_y: t.translation.y - config.enemy_half,
+        })
+        .collect();
+
+    let projectile_views: Vec<ProjectileView> = projectiles
+        .iter()
+        .map(|(p, t)| ProjectileView {
+            position: t.translation,
+            velocity: p.velocity,
+        })
+        .collect();
+
+    // Collect towers in a stable index order so actions map back correctly.
+    let mut list: Vec<(usize, Entity, Vec3, Vec3, f32)> = towers
+        .iter()
+        .map(|(entity, tower, t)| {
+            (
+                tower.index,
+                entity,
+                t.translation + fire_offset,
+                tower.aim_dir,
+                tower.cooldown,
+            )
+        })
+        .collect();
+    list.sort_by_key(|x| x.0);
+
+    let tower_views: Vec<TowerView> = list
+        .iter()
+        .map(|(index, _e, fire_point, aim_dir, cooldown)| TowerView {
+            index: *index,
+            fire_point: *fire_point,
+            aim_dir: *aim_dir,
+            cooldown_remaining: *cooldown,
+        })
+        .collect();
+
+    let view = WorldView {
+        config: config.targeting(),
+        goal: config.goal(),
+        towers: &tower_views,
+        enemies: &enemy_views,
+        projectiles: &projectile_views,
+        time: time.elapsed_secs(),
+    };
+
+    let actions = strategy.0.decide(&view);
+
+    for (i, (_index, entity, fire_point, _aim, _cd)) in list.iter().enumerate() {
+        let action = actions.get(i).copied().unwrap_or(TowerAction::Hold);
+        let Ok((_e, mut tower, _t)) = towers.get_mut(*entity) else {
+            continue;
+        };
+        match action {
+            TowerAction::Hold => {}
+            TowerAction::RotateToward(point) => {
+                let desired = (point - *fire_point).normalize_or_zero();
+                if desired != Vec3::ZERO {
+                    tower.aim_dir = rotate_toward(tower.aim_dir, desired, config.turn_rate * dt);
                 }
             }
-            if let Some(targ) = target {
-                let start_pt = transform.translation + Vec3::new(0.0, 2., 0.);
-                let target_pt = targ.translation;
-                let mut orb = commands.spawn((
-                    PbrBundle {
-                        mesh: meshes.add(Mesh::from(shape::Cube { size: 0.1 })),
-                        material: materials.add(Color::linear_rgba(0.8, 0.1, 0.1, 1.).into()),
-                        transform: Transform::from_translation(start_pt)
-                            .looking_at(target_pt, Vec3::Y),
-                        ..Default::default()
-                    },
-                    orb::Orb {
-                        direction: (target_pt - start_pt).normalize(),
-                        target: target_pt,
-                        speed: 10.0,
-                    },
-                ));
-                if let Some(dmg) = damage {
-                    orb.insert(dmg.clone());
+            TowerAction::Fire => {
+                if tower.cooldown <= 0.0 {
+                    commands.spawn((
+                        Transform::from_translation(*fire_point),
+                        Projectile {
+                            velocity: tower.aim_dir * config.bullet_speed,
+                        },
+                    ));
+                    tower.cooldown = config.fire_cooldown;
+                    score.shots += 1;
                 }
             }
         }
     }
+}
+
+pub fn tick_cooldowns(time: Res<Time>, status: Res<GameStatus>, mut towers: Query<&mut Tower>) {
+    if *status != GameStatus::Playing {
+        return;
+    }
+    let dt = time.delta_secs();
+    for mut tower in &mut towers {
+        tower.cooldown = (tower.cooldown - dt).max(0.0);
+    }
+}
+
+/// Rotate unit vector `from` toward unit vector `to` by at most `max_step`
+/// radians (shortest arc).
+fn rotate_toward(from: Vec3, to: Vec3, max_step: f32) -> Vec3 {
+    let from = from.normalize_or_zero();
+    let to = to.normalize_or_zero();
+    if from == Vec3::ZERO {
+        return to;
+    }
+    if to == Vec3::ZERO {
+        return from;
+    }
+    let angle = from.dot(to).clamp(-1.0, 1.0).acos();
+    if !angle.is_finite() || angle <= max_step {
+        return to;
+    }
+    let axis = from.cross(to);
+    let axis = if axis.length_squared() < 1e-12 {
+        from.any_orthonormal_vector()
+    } else {
+        axis.normalize()
+    };
+    (Quat::from_axis_angle(axis, max_step) * from).normalize_or_zero()
 }
