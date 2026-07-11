@@ -137,6 +137,7 @@ fn run_batch(scenario: Scenario, base_seed: u64, count: u64, strategy: &str) {
 
     let mut waves: Vec<u32> = Vec::with_capacity(count as usize);
     let mut times: Vec<f32> = Vec::with_capacity(count as usize);
+    let mut scores: Vec<u32> = Vec::with_capacity(count as usize);
 
     for i in 0..count {
         let mut app = build_app(scenario, base_seed + i, strategy, Mode::Batch);
@@ -154,6 +155,7 @@ fn run_batch(scenario: Scenario, base_seed: u64, count: u64, strategy: &str) {
         let world = app.world();
         waves.push(world.resource::<Score>().waves);
         times.push(world.resource::<Time>().elapsed_secs());
+        scores.push(world.resource::<Score>().score);
     }
 
     let n = waves.len();
@@ -167,9 +169,20 @@ fn run_batch(scenario: Scenario, base_seed: u64, count: u64, strategy: &str) {
     };
     let mean_time = times.iter().sum::<f32>() / n as f32;
 
+    let mut sorted_scores = scores.clone();
+    sorted_scores.sort_unstable();
+    let mean_score = scores.iter().map(|&s| s as f64).sum::<f64>() / n as f64;
+    let median_score = if n % 2 == 1 {
+        sorted_scores[n / 2] as f64
+    } else {
+        (sorted_scores[n / 2 - 1] + sorted_scores[n / 2]) as f64 / 2.0
+    };
+
     println!(
-        "strategy={strategy} scenario={} seeds={n} | waves: mean={mean_waves:.1} median={median_waves:.1} min={} max={} | time: mean={mean_time:.1}s",
+        "strategy={strategy} scenario={} seeds={n} | score: mean={mean_score:.1} median={median_score:.1} min={} max={} | waves: mean={mean_waves:.1} median={median_waves:.1} min={} max={} | time: mean={mean_time:.1}s",
         scenario.name(),
+        sorted_scores.first().copied().unwrap_or(0),
+        sorted_scores.last().copied().unwrap_or(0),
         sorted.first().copied().unwrap_or(0),
         sorted.last().copied().unwrap_or(0),
     );

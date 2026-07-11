@@ -52,7 +52,7 @@ impl Default for GameConfig {
             tower_ring_radius: 3.0,
             tower_fire_height: 2.0,
             goal_radius: 1.0,
-            spawn_radius: 40.0,
+            spawn_radius: 25.0,
             turn_rate: 2.0,
             fire_cooldown: 0.5,
             tower_range: f32::INFINITY,

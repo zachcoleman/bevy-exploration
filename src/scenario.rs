@@ -52,26 +52,32 @@ pub struct SpawnRequest {
 /// each wave spawns, not by wave timing.
 const WAVE_INTERVAL: f32 = 1.5;
 
-// Ramp phase boundaries (seconds of run time). Difficulty is expressed as a
-// fraction of the towers' theoretical scoring capacity:
-//   * warm-up   — ease in below the interesting band
-//   * stretch   — hover in the 75–90% band where strategy efficiency decides survival
-//   * overwhelm — climb 100% → 150%+ so a loss is guaranteed
+// Difficulty is expressed as a fraction of the towers' theoretical scoring
+// capacity, on a *staircase*: a brief warm-up, then flat plateaus at rising
+// fractions, each held long enough that a strategy which cannot sustain a level
+// breaches within its step. The step where a strategy breaks measures its
+// sustainable throughput — this is a much sharper instrument than a smooth ramp,
+// since near-equal strategies separate by *which* plateau defeats them. A final
+// climb past the top guarantees an eventual loss for anyone who survives 100%.
 const WARMUP_END: f32 = 10.0;
-const STRETCH_END: f32 = 55.0;
-const OVERWHELM_END: f32 = 80.0;
+const STEP_SECONDS: f32 = 20.0;
+const STEP_LEVELS: [f32; 5] = [0.80, 0.85, 0.90, 0.95, 1.00];
 
 /// Target incoming load as a fraction of the towers' scoring capacity, at run
-/// time `t`.
+/// time `t`. Warm up quickly to the interesting band, then step through 80% →
+/// 100% on short plateaus, then climb fast to force a loss.
 fn load_fraction(t: f32) -> f32 {
     if t < WARMUP_END {
-        lerp(0.45, 0.70, t / WARMUP_END)
-    } else if t < STRETCH_END {
-        lerp(0.75, 0.90, (t - WARMUP_END) / (STRETCH_END - WARMUP_END))
-    } else if t < OVERWHELM_END {
-        lerp(1.0, 1.5, (t - STRETCH_END) / (OVERWHELM_END - STRETCH_END))
-    } else {
-        1.5 + (t - OVERWHELM_END) * 0.03
+        return lerp(0.50, STEP_LEVELS[0], t / WARMUP_END);
+    }
+    let step = ((t - WARMUP_END) / STEP_SECONDS) as usize;
+    match STEP_LEVELS.get(step) {
+        Some(&level) => level,
+        // Past the top of the staircase: climb until a loss is unavoidable.
+        None => {
+            let over = t - WARMUP_END - STEP_LEVELS.len() as f32 * STEP_SECONDS;
+            1.0 + over * 0.10
+        }
     }
 }
 

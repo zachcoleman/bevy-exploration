@@ -9,7 +9,7 @@ impl Plugin for CameraPlayerPlugin {
             .insert_resource(CameraSettings {
                 speed: 20.0,
                 y_bounds: (3.0, 30.0),
-                starting_pos: Vec3::new(5., 5., 5.),
+                starting_pos: Vec3::new(20., 20., 20.),
             })
             .add_systems(Startup, (spawn_camera, spawn_cursor))
             .add_systems(Update, (key_moves, scroll_wheel_zoom));

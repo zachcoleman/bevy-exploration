@@ -97,16 +97,13 @@ capacity**:
 capacity = tower_count / fire_cooldown / enemy_max_hits   (currently 6 / 0.5 / 2 = 6 per second)
 ```
 
-The ramp has three phases (by run time):
+Difficulty follows a **staircase**: 
 
 | Phase | Time | Incoming load |
 |-------|------|----------------|
-| Warm-up | 0–10 s | 45% → 70% of capacity |
-| **Stretch** | 10–55 s | **75% → 90%** — where strategy efficiency decides how long you last |
-| Overwhelm | 55 s+ | 100% → 150%+ — a loss is guaranteed |
-
-A strong strategy rides out the whole stretch and only drowns in the overwhelm
-phase; a wasteful one cracks during the stretch.
+| Warm-up | 0–15 s | 50% → 80% |
+| Plateaus | 10s + | 80%, 85%, 90%, 95%, 100% (20s each) |
+| Inevitable | after the 100% plateau | climbs past 100% until you lose |
 
 ---
 
@@ -174,7 +171,7 @@ All config information lives in [`src/config.rs`](src/config.rs) (`GameConfig`).
 | `tower_ring_radius` | 3.0 | Radius of the tower ring around the goal |
 | `tower_fire_height` | 2.0 | Height a tower fires from (top of its sphere) |
 | `goal_radius` | 1.0 | An enemy within this of center = you lose |
-| `spawn_radius` | 40.0 | Distance enemies spawn and travel in from |
+| `spawn_radius` | 25.0 | Distance enemies spawn and travel in from |
 | `turn_rate` | 2.0 | Max tower aim rotation, rad/s |
 | `fire_cooldown` | 0.5 | Seconds between a tower's shots |
 | `tower_range` | ∞ | Engagement range (infinite — no distance limit) |
